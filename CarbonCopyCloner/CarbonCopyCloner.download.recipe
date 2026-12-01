@@ -22,7 +22,7 @@ The VERSION key can be overridden with (at the time of writing) these values:
         <string>latest</string>
     </dict>
     <key>MinimumVersion</key>
-    <string>0.3.1</string>
+    <string>0.4.1</string>
     <key>Process</key>
     <array>
         <dict>

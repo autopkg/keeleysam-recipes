@@ -14,7 +14,7 @@
 		<string>http://insomniax.semaja2.net/appcast.xml</string>
 	</dict>
 	<key>MinimumVersion</key>
-	<string>0.2.1</string>
+	<string>1.1</string>
 	<key>Process</key>
 	<array>
 		<dict>

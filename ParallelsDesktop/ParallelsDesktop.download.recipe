@@ -14,7 +14,7 @@ Specify the version via the NAME variable: ParallelsDesktop followed by a major 
 		<string>ParallelsDesktop</string>
 	</dict>
 	<key>MinimumVersion</key>
-	<string>0.2.1</string>
+	<string>1.0.3</string>
 	<key>Process</key>
 	<array>
 		<dict>
