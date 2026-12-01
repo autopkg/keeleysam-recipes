@@ -1,7 +1,7 @@
 name: Test recipes
 
 # Pull requests and pushes test only the recipes they touch; the weekly run and a manual run with no recipes given test everything.
-# .github/scripts/plan_recipe_tests.py picks the recipes and splits them into one matrix job per recipe folder, so folders run in parallel.
+# .github/scripts/plan_recipe_tests.py picks the recipes. Their download recipes are checked on Linux first, and only recipes whose download passed get a macOS run, one matrix job per recipe folder so folders run in parallel.
 on:
   pull_request:
     paths:
@@ -36,10 +36,9 @@ jobs:
     name: Plan
     runs-on: ubuntu-latest
     outputs:
-      linux_matrix: ${{ steps.plan.outputs.linux_matrix }}
-      macos_matrix: ${{ steps.plan.outputs.macos_matrix }}
+      linux_recipes: ${{ steps.plan.outputs.linux_recipes }}
+      macos_candidates: ${{ steps.plan.outputs.macos_candidates }}
       has_linux: ${{ steps.plan.outputs.has_linux }}
-      has_macos: ${{ steps.plan.outputs.has_macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,17 +74,17 @@ jobs:
           EVENT: ${{ github.event_name }}
           CHANGED_FILES: ${{ steps.changed.outputs.files }}
           REQUESTED_RECIPES: ${{ inputs.recipes }}
-        run: python3 .github/scripts/plan_recipe_tests.py
+        run: python3 .github/scripts/plan_recipe_tests.py plan
 
   linux-check:
-    name: Linux check (${{ matrix.folder }})
+    name: Linux check
     needs: plan
     if: needs.plan.outputs.has_linux == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.linux_matrix) }}
+    timeout-minutes: 30
+    outputs:
+      macos_matrix: ${{ steps.macos.outputs.macos_matrix }}
+      has_macos: ${{ steps.macos.outputs.has_macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -116,22 +115,40 @@ jobs:
           umask 077
           printf '%s' "$GH_TOKEN" > ~/.autopkg_gh_token
 
-      - name: Check recipes
+      # The checks are quick (a few seconds each), so they all run in this one job; only the macOS runs are split across runners.
+      - name: Check download recipes
+        id: check
+        continue-on-error: true
         env:
-          RECIPES_JSON: ${{ toJSON(matrix.recipes) }}
+          RECIPES_JSON: ${{ needs.plan.outputs.linux_recipes }}
+          RESULTS_FILE: ${{ runner.temp }}/linux-results.tsv
         run: .github/scripts/run_recipes.sh --check -k "CACHE_DIR=$RUNNER_TEMP/cache"
+
+      - name: Plan macOS runs for recipes whose download passed
+        id: macos
+        env:
+          MACOS_CANDIDATES: ${{ needs.plan.outputs.macos_candidates }}
+          LINUX_RESULTS: ${{ runner.temp }}/linux-results.tsv
+        run: python3 .github/scripts/plan_recipe_tests.py macos
+
+      - name: Fail if any download check failed
+        if: steps.check.outcome != 'success'
+        run: |
+          echo "::error::At least one download recipe failed its Linux check; see the Check download recipes step."
+          exit 1
 
   macos-run:
     name: macOS run (${{ matrix.folder }})
-    needs: plan
-    if: needs.plan.outputs.has_macos == 'true'
+    needs: linux-check
+    # Run even though linux-check fails when one download breaks; the matrix already leaves out the recipes that depend on it.
+    if: ${{ !cancelled() && needs.linux-check.outputs.has_macos == 'true' }}
     runs-on: macos-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       # macOS runners are shared across the whole autopkg organization, so leave some for other repos.
       max-parallel: 4
-      matrix: ${{ fromJSON(needs.plan.outputs.macos_matrix) }}
+      matrix: ${{ fromJSON(needs.linux-check.outputs.macos_matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
