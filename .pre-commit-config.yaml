@@ -12,6 +12,8 @@ repos:
           - "com.keeleysam.recipes."
           - "--strict"
           - "--"
+        # The Parallels Desktop 6 to 10 munki recipes are deliberately just a DeprecationWarning, with no MunkiImporter.
+        exclude: ^ParallelsDesktop/ParallelsDesktop([6-9]|10)\.munki\.recipe$
       - id: forbid-autopkg-overrides
       - id: forbid-autopkg-trust-info
   - repo: https://github.com/psf/black-pre-commit-mirror

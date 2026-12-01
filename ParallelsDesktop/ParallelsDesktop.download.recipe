@@ -40,11 +40,12 @@ Specify the version via the NAME variable: ParallelsDesktop followed by a major 
 			<string>EndOfCheckPhase</string>
 		</dict>
 		<dict>
+			<key>Comment</key>
+			<string>strict_verification is off because Parallels ships the app hidden via a FinderInfo xattr, which strict verification rejects.</string>
 			<key>Arguments</key>
 			<dict>
 				<key>input_path</key>
 				<string>%pathname%/Parallels Desktop.app</string>
-				<!-- Parallels ships the app hidden via a FinderInfo xattr, which strict verification rejects -->
 				<key>strict_verification</key>
 				<false/>
 				<key>requirement</key>
