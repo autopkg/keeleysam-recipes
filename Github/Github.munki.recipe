@@ -2,6 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>Description</key>
+	<string>Downloads the latest GitHub Desktop and imports into Munki.
+
+For Apple Silicon use: "arm64" in the SUPPORTED_ARCH variable (and "darwin-arm64" in DOWNLOAD_ARCH)
+For Intel use: "x86_64" in the SUPPORTED_ARCH variable (and "darwin" in DOWNLOAD_ARCH)</string>
 	<key>Identifier</key>
 	<string>com.github.keeleysam.recipes.GitHub.munki</string>
 	<key>Input</key>
@@ -10,6 +15,8 @@
 		<string>apps/GitHub</string>
 		<key>NAME</key>
 		<string>GitHub</string>
+		<key>SUPPORTED_ARCH</key>
+		<string>arm64</string>
 		<key>pkginfo</key>
 		<dict>
 			<key>catalogs</key>
@@ -19,12 +26,12 @@
 			<key>description</key>
 			<string>GUI application for GitHub.com</string>
 			<key>display_name</key>
-			<string>GitHub</string>
+			<string>GitHub Desktop</string>
 			<key>name</key>
 			<string>%NAME%</string>
 			<key>postinstall_script</key>
 			<string>#!/bin/sh
-CLI_SOURCE="/Applications/GitHub.app/Contents/MacOS/github_cli"
+CLI_SOURCE="/Applications/GitHub Desktop.app/Contents/Resources/app/static/github.sh"
 DEST_DIR="/usr/local/bin"
 if [ ! -x "${CLI_SOURCE}" ]; then
     exit 1
@@ -34,15 +41,19 @@ if [ ! -d "${DEST_DIR}" ]; then
     /bin/mkdir -p "${DEST_DIR}"
 fi
 
-/bin/cp -f "${CLI_SOURCE}" "${DEST_DIR}/github"
+/bin/ln -sf "${CLI_SOURCE}" "${DEST_DIR}/github"
 </string>
+			<key>supported_architectures</key>
+			<array>
+				<string>%SUPPORTED_ARCH%</string>
+			</array>
 			<key>unattended_install</key>
 			<true/>
 			<key>uninstall_method</key>
 			<string>uninstall_script</string>
 			<key>uninstall_script</key>
 			<string>#!/bin/sh
-/bin/rm -rf /Applications/GitHub.app
+/bin/rm -rf "/Applications/GitHub Desktop.app"
 /bin/rm -f /usr/local/bin/github
 </string>
 		</dict>
