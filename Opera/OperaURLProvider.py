@@ -14,11 +14,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from __future__ import absolute_import
-
 import re
 
-from autopkglib import APLooseVersion, Processor, ProcessorError, URLGetter
+from autopkglib import APLooseVersion, URLGetter
 
 __all__ = ["OperaURLProvider"]
 
@@ -46,8 +44,6 @@ class OperaURLProvider(URLGetter):
     description = __doc__
 
     def get_opera_url(self, url):
-        version = None
-
         # Get list of links from directory listing
         page = self.download(url).decode("utf-8")
         links = re.findall(r'<a.*?\s*href="(.*?)".*?>', page)
