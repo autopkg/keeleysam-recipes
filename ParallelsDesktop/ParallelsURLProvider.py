@@ -51,9 +51,7 @@ class ParallelsURLProvider(URLGetter):
         "url": {
             "description": "Download URL.",
         },
-        "description": {
-            "description": "Update description."
-        },
+        "description": {"description": "Update description."},
         "parallels_major_version": {
             "description": "Major version whose update feed was used.",
         },
@@ -86,37 +84,54 @@ class ParallelsURLProvider(URLGetter):
 
     def find_latest(self):
         latest = None
-        for major in range(LATEST_SEARCH_START, LATEST_SEARCH_START + LATEST_SEARCH_LIMIT):
+        for major in range(
+            LATEST_SEARCH_START, LATEST_SEARCH_START + LATEST_SEARCH_LIMIT
+        ):
             product = self.get_product(major)
             if product is None:
                 break
             latest = (major, product)
         if latest is None:
-            raise ProcessorError("Could not find a Parallels Desktop update feed for version %d or later" % LATEST_SEARCH_START)
+            raise ProcessorError(
+                "Could not find a Parallels Desktop update feed for version %d or later"
+                % LATEST_SEARCH_START
+            )
         return latest
 
     def main(self):
         prod = self.env.get("product_name")
         match = re.fullmatch(r"ParallelsDesktop(\d*)", prod or "")
         if not match:
-            raise ProcessorError("product_name %s is invalid; it must be ParallelsDesktop or ParallelsDesktop followed by a major version, such as ParallelsDesktop26" % prod)
+            raise ProcessorError(
+                "product_name %s is invalid; it must be ParallelsDesktop or ParallelsDesktop followed by a major version, such as ParallelsDesktop26"
+                % prod
+            )
 
         if match.group(1):
             major = int(match.group(1))
             parallels = self.get_product(major)
             if parallels is None:
-                raise ProcessorError("No Parallels Desktop update found in %s" % self.feed_url(major))
+                raise ProcessorError(
+                    "No Parallels Desktop update found in %s" % self.feed_url(major)
+                )
         else:
             major, parallels = self.find_latest()
         self.output("Using the Parallels Desktop %d update feed" % major)
 
         version = ".".join(
-            part for part in (self.text_of(parallels, tag) for tag in ("Major", "Minor", "SubMinor", "SubSubMinor")) if part)
+            part
+            for part in (
+                self.text_of(parallels, tag)
+                for tag in ("Major", "Minor", "SubMinor", "SubSubMinor")
+            )
+            if part
+        )
         update = parallels.getElementsByTagName("Update")[0]
         descriptions = [
             x.firstChild.nodeValue
             for x in update.getElementsByTagName("UpdateDescription")
-            if x.firstChild is not None]
+            if x.firstChild is not None
+        ]
         en_us = [x for x in descriptions if x.startswith("en_US")]
         if en_us:
             description = "<html><body>%s</body></html>" % en_us[0].split("#", 1)[-1]

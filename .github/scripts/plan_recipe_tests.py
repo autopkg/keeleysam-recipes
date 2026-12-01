@@ -22,7 +22,10 @@ from collections import defaultdict
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-CI_FILES = {".github/scripts/plan_recipe_tests.py", ".github/workflows/test-recipes.yml"}
+CI_FILES = {
+    ".github/scripts/plan_recipe_tests.py",
+    ".github/workflows/test-recipes.yml",
+}
 KIND_ORDER = {"download": 0, "pkg": 1, "munki": 2}
 
 
@@ -31,7 +34,10 @@ def load_recipes():
     for path in sorted(REPO.glob("*/*.recipe")):
         with open(path, "rb") as f:
             recipe = plistlib.load(f)
-        recipes[recipe["Identifier"]] = {"path": path.relative_to(REPO).as_posix(), "recipe": recipe}
+        recipes[recipe["Identifier"]] = {
+            "path": path.relative_to(REPO).as_posix(),
+            "recipe": recipe,
+        }
     return recipes
 
 
@@ -64,14 +70,24 @@ def select(recipes, event, changed, requested):
         wanted = set()
         for item in requested:
             item = item.strip().strip("/")
-            wanted |= {i for i, r in recipes.items() if r["path"] == item or r["path"].split("/")[0] == item}
+            wanted |= {
+                i
+                for i, r in recipes.items()
+                if r["path"] == item or r["path"].split("/")[0] == item
+            }
         seeds = wanted
     else:
         if changed & CI_FILES:
             return everything
         seeds = {i for i, r in recipes.items() if r["path"] in changed}
-        changed_processor_dirs = {p.split("/")[0] for p in changed if p.endswith(".py") and "/" in p}
-        seeds |= {i for i, r in recipes.items() if r["path"].split("/")[0] in changed_processor_dirs}
+        changed_processor_dirs = {
+            p.split("/")[0] for p in changed if p.endswith(".py") and "/" in p
+        }
+        seeds |= {
+            i
+            for i, r in recipes.items()
+            if r["path"].split("/")[0] in changed_processor_dirs
+        }
     # Recipes that inherit from a selected recipe are affected by it too.
     return seeds | {i for i in everything if seeds & set(ancestors(i, recipes))}
 
@@ -90,13 +106,25 @@ def matrix(entries):
 def main():
     recipes = load_recipes()
     event = os.environ.get("EVENT", "workflow_dispatch")
-    changed = {line.strip() for line in os.environ.get("CHANGED_FILES", "").splitlines() if line.strip()}
-    requested = [x for x in os.environ.get("REQUESTED_RECIPES", "").replace(",", "\n").splitlines() if x.strip()]
+    changed = {
+        line.strip()
+        for line in os.environ.get("CHANGED_FILES", "").splitlines()
+        if line.strip()
+    }
+    requested = [
+        x
+        for x in os.environ.get("REQUESTED_RECIPES", "").replace(",", "\n").splitlines()
+        if x.strip()
+    ]
 
     selected = select(recipes, event, changed, requested)
     runnable = [i for i in selected if not is_deprecated(i, recipes)]
-    linux = [recipes[i]["path"] for i in runnable if kind(recipes[i]["path"]) == "download"]
-    macos = [recipes[i]["path"] for i in runnable if kind(recipes[i]["path"]) in KIND_ORDER]
+    linux = [
+        recipes[i]["path"] for i in runnable if kind(recipes[i]["path"]) == "download"
+    ]
+    macos = [
+        recipes[i]["path"] for i in runnable if kind(recipes[i]["path"]) in KIND_ORDER
+    ]
 
     outputs = {
         "linux_matrix": json.dumps(matrix(linux)),
@@ -112,7 +140,15 @@ def main():
             for key, value in outputs.items():
                 f.write(f"{key}={value}\n")
     else:
-        print(json.dumps({k: json.loads(v) if k.endswith("matrix") else v for k, v in outputs.items()}, indent=2))
+        print(
+            json.dumps(
+                {
+                    k: json.loads(v) if k.endswith("matrix") else v
+                    for k, v in outputs.items()
+                },
+                indent=2,
+            )
+        )
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if step_summary:
         with open(step_summary, "a") as f:

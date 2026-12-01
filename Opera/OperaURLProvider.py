@@ -18,7 +18,7 @@ from __future__ import absolute_import
 
 import re
 
-from autopkglib import Processor, ProcessorError, URLGetter, APLooseVersion
+from autopkglib import APLooseVersion, Processor, ProcessorError, URLGetter
 
 __all__ = ["OperaURLProvider"]
 
@@ -30,11 +30,18 @@ class OperaURLProvider(URLGetter):
     """Provides a download URL for the latest Opera release."""
 
     input_variables = {
-        "base_url": {"required": False, "description": "Default is %s" % BASE_URL,},
+        "base_url": {
+            "required": False,
+            "description": "Default is %s" % BASE_URL,
+        },
     }
     output_variables = {
-        "url": {"description": "URL to the latest Opera release.",},
-        "version": {"description": "Version of the latest Opera release.",},
+        "url": {
+            "description": "URL to the latest Opera release.",
+        },
+        "version": {
+            "description": "Version of the latest Opera release.",
+        },
     }
     description = __doc__
 
@@ -42,7 +49,7 @@ class OperaURLProvider(URLGetter):
         version = None
 
         # Get list of links from directory listing
-        page = self.download(url).decode('utf-8')
+        page = self.download(url).decode("utf-8")
         links = re.findall(r'<a.*?\s*href="(.*?)".*?>', page)
         latest = APLooseVersion("0.0.0")
         for link in links:
@@ -51,11 +58,10 @@ class OperaURLProvider(URLGetter):
             link = link.rstrip("/")
             if latest < APLooseVersion(link):
                 latest = APLooseVersion(link)
-            
 
         # Obtain and return the dmg download URL and version
         url += str(latest) + "/mac/"
-        page = self.download(url).decode('utf-8')
+        page = self.download(url).decode("utf-8")
         links = re.findall(r'<a.*?\s*href="(.*?.dmg)".*?>', page)
         for link in links:
             if ".dmg" in link:
