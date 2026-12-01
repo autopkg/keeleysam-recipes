@@ -103,11 +103,16 @@ jobs:
           exit 1
 
   macos-run:
-    name: macOS run
+    name: macOS run (${{ matrix.runner }})
     needs: linux-check
     # Run even if linux-check failed because one download broke; macos_recipes already leaves out the recipes that depend on it.
     if: ${{ !cancelled() && needs.linux-check.outputs.has_macos == 'true' }}
-    runs-on: macos-latest
+    # Trying the recipes on Apple Silicon and both Intel images at once, to see whether the Intel runners work and get scheduled more reliably.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15-intel, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
