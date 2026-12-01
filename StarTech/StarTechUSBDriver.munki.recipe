@@ -3,7 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>Description</key>
-	<string>Munki Imports the latest version of StarTechUSBDriver.</string>
+	<string>Munki Imports the latest version of StarTechUSBDriver.
+
+The StarTech zip holds one driver installer per range of macOS versions. DRIVER_FOLDER picks which folder to import from and FILENAME is the start of the disk image and package name inside it.</string>
 	<key>Identifier</key>
 	<string>com.github.keeleysam-recipes.munki.StarTechUSBDriver</string>
 	<key>Input</key>
@@ -12,8 +14,10 @@
 		<string>drivers/StarTech</string>
 		<key>NAME</key>
 		<string>StarTechUSBDriver</string>
-        <key>FILENAME</key>
-        <string>AX88179_178A</string>
+		<key>DRIVER_FOLDER</key>
+		<string>MACOS 14.x - 15.x</string>
+		<key>FILENAME</key>
+		<string>ASIX_USB_Device_Installer</string>
 	</dict>
 	<key>MinimumVersion</key>
 	<string>0.6.1</string>
@@ -36,55 +40,50 @@
 	<string>com.github.keeleysam-recipes.download.StarTechUSBDriver</string>
 	<key>Process</key>
 	<array>
-    	<dict>
+		<dict>
 			<key>Arguments</key>
 			<dict>
-                <key>pkg_path</key>
-                <string>%RECIPE_CACHE_DIR%/%NAME%/%FILENAME%.dmg</string>
-				<key>info_path</key>
-                <string>%RECIPE_CACHE_DIR%/info.plist</string>
+				<key>pattern</key>
+				<string>%RECIPE_CACHE_DIR%/%NAME%/*/%DRIVER_FOLDER%/%FILENAME%_v*.dmg</string>
 			</dict>
 			<key>Processor</key>
-			<string>MunkiInfoCreator</string>
-		</dict>
-        <dict>
-			<key>Arguments</key>
-			<dict>
-                <key>plist_version_key</key>
-                <string>version</string>
-				<key>input_plist_path</key>
-                <string>%RECIPE_CACHE_DIR%/info.plist</string>
-			</dict>
-			<key>Processor</key>
-			<string>Versioner</string>
+			<string>FileFinder</string>
 		</dict>
 		<dict>
 			<key>Arguments</key>
 			<dict>
-                <key>dmg_path</key>
-                <string>%RECIPE_CACHE_DIR%/%NAME%/%FILENAME%.dmg</string>
-				<key>items_to_copy</key>
-                <array>
-                    <dict>
-                        <key>source_item</key>
-                        <string>%FILENAME%_v%version%.pkg</string>
-                        <key>destination_path</key>
-                        <string>%RECIPE_CACHE_DIR%/</string>
-                        <key>destination_item</key>
-                        <string>%RECIPE_CACHE_DIR%/%NAME%.pkg</string>
-                    </dict>
-                </array>
+				<key>source_path</key>
+				<string>%found_filename%/%FILENAME%_v*.pkg</string>
+				<key>destination_path</key>
+				<string>%RECIPE_CACHE_DIR%/%NAME%.pkg</string>
+				<key>overwrite</key>
+				<true/>
 			</dict>
 			<key>Processor</key>
-			<string>InstallFromDMG</string>
+			<string>Copier</string>
 		</dict>
-        <dict>
+		<dict>
 			<key>Arguments</key>
 			<dict>
-                <key>pkg_path</key>
-                <string>%RECIPE_CACHE_DIR%/%NAME%.pkg</string>
+				<key>input_path</key>
+				<string>%RECIPE_CACHE_DIR%/%NAME%.pkg</string>
+				<key>expected_authority_names</key>
+				<array>
+					<string>Developer ID Installer: ASIX ELECTRONICS CORPORATION (5RHFAZ9D4P)</string>
+					<string>Developer ID Certification Authority</string>
+					<string>Apple Root CA</string>
+				</array>
+			</dict>
+			<key>Processor</key>
+			<string>CodeSignatureVerifier</string>
+		</dict>
+		<dict>
+			<key>Arguments</key>
+			<dict>
+				<key>pkg_path</key>
+				<string>%RECIPE_CACHE_DIR%/%NAME%.pkg</string>
 				<key>repo_subdirectory</key>
-                <string>%MUNKI_REPO_SUBDIR%</string>
+				<string>%MUNKI_REPO_SUBDIR%</string>
 			</dict>
 			<key>Processor</key>
 			<string>MunkiImporter</string>
