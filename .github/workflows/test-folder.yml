@@ -1,0 +1,161 @@
+name: Test one recipe folder
+
+# Called once per recipe folder by test-recipes.yml. The folder's download recipes are checked on Linux, and as soon as that finishes, the recipes whose download passed run in full on macOS.
+on:
+  workflow_call:
+    inputs:
+      folder:
+        type: string
+        required: true
+      linux_recipes:
+        description: JSON array of download recipes to check on Linux
+        type: string
+        required: true
+      macos_candidates:
+        description: JSON array of recipes to run on macOS if their download passes on Linux
+        type: string
+        required: true
+      autopkg_tag:
+        type: string
+        required: true
+      autopkg_pkg_url:
+        type: string
+        required: true
+      autopkg_pkg_sha256:
+        type: string
+        required: true
+      munki_pkg_url:
+        type: string
+        required: true
+      munki_pkg_sha256:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux-check:
+    name: Linux check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      macos_recipes: ${{ steps.macos.outputs.macos_recipes }}
+      has_macos: ${{ steps.macos.outputs.has_macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: python
+        with:
+          python-version: "3.12"
+
+      # The AutoPkg source and its virtualenv only change with a new AutoPkg release (or Python version), so every folder's job shares one cached copy.
+      - name: Restore AutoPkg from the cache
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/autopkg
+          key: autopkg-${{ inputs.autopkg_tag }}-${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python-version }}
+
+      - name: Install AutoPkg from source
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          TAG: ${{ inputs.autopkg_tag }}
+        run: |
+          mkdir -p ~/autopkg/src
+          curl -fsSL "https://github.com/autopkg/autopkg/archive/refs/tags/$TAG.tar.gz" | tar xz -C ~/autopkg/src --strip-components 1
+          python -m venv ~/autopkg/venv
+          # AutoPkg's requirements.txt ends with "--no-binary :all:", which makes lxml build from source and fail without the libxml2 headers, so use wheels.
+          grep -v '^--no-binary' ~/autopkg/src/requirements.txt > "$RUNNER_TEMP/requirements.txt"
+          ~/autopkg/venv/bin/python -m pip install --quiet -r "$RUNNER_TEMP/requirements.txt"
+
+      - name: Set up AutoPkg
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "AUTOPKG=$HOME/autopkg/venv/bin/python $HOME/autopkg/src/Code/autopkg" >> "$GITHUB_ENV"
+          "$HOME/autopkg/venv/bin/python" "$HOME/autopkg/src/Code/autopkg" version
+          umask 077
+          printf '%s' "$GH_TOKEN" > ~/.autopkg_gh_token
+
+      - name: Check download recipes
+        id: check
+        continue-on-error: true
+        env:
+          RECIPES_JSON: ${{ inputs.linux_recipes }}
+          RESULTS_FILE: ${{ runner.temp }}/linux-results.tsv
+        run: .github/scripts/run_recipes.sh --check -k "CACHE_DIR=$RUNNER_TEMP/cache"
+
+      - name: Pick the recipes to run on macOS
+        id: macos
+        env:
+          MACOS_CANDIDATES: ${{ inputs.macos_candidates }}
+          LINUX_RESULTS: ${{ runner.temp }}/linux-results.tsv
+        run: python3 .github/scripts/plan_recipe_tests.py macos
+
+      - name: Fail if any download check failed
+        if: steps.check.outcome != 'success'
+        run: |
+          echo "::error::At least one download recipe failed its Linux check; see the Check download recipes step."
+          exit 1
+
+  macos-run:
+    name: macOS run
+    needs: linux-check
+    # Run even if linux-check failed because one download broke; macos_recipes already leaves out the recipes that depend on it.
+    if: ${{ !cancelled() && needs.linux-check.outputs.has_macos == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install AutoPkg
+        env:
+          URL: ${{ inputs.autopkg_pkg_url }}
+          SHA256: ${{ inputs.autopkg_pkg_sha256 }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/autopkg.pkg" "$URL"
+          echo "$SHA256  $RUNNER_TEMP/autopkg.pkg" | shasum -a 256 -c
+          sudo installer -pkg "$RUNNER_TEMP/autopkg.pkg" -target /
+          echo "AUTOPKG=/usr/local/bin/autopkg" >> "$GITHUB_ENV"
+          /usr/local/bin/autopkg version
+
+      - name: Install the Munki tools
+        env:
+          URL: ${{ inputs.munki_pkg_url }}
+          SHA256: ${{ inputs.munki_pkg_sha256 }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/munkitools.pkg" "$URL"
+          echo "$SHA256  $RUNNER_TEMP/munkitools.pkg" | shasum -a 256 -c
+          # Only the command line tools are needed; skip the app and the launchd jobs.
+          cat > "$RUNNER_TEMP/munki-choices.plist" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <array>
+            <dict><key>choiceIdentifier</key><string>app</string><key>choiceAttribute</key><string>selected</string><key>attributeSetting</key><integer>0</integer></dict>
+            <dict><key>choiceIdentifier</key><string>app_usage</string><key>choiceAttribute</key><string>selected</string><key>attributeSetting</key><integer>0</integer></dict>
+            <dict><key>choiceIdentifier</key><string>launchd</string><key>choiceAttribute</key><string>selected</string><key>attributeSetting</key><integer>0</integer></dict>
+          </array>
+          </plist>
+          EOF
+          sudo installer -pkg "$RUNNER_TEMP/munkitools.pkg" -target / -applyChoiceChangesXML "$RUNNER_TEMP/munki-choices.plist"
+          /usr/local/munki/makepkginfo --version
+          mkdir -p "$RUNNER_TEMP/munki_repo"/{catalogs,icons,pkgs,pkgsinfo}
+
+      - name: Give AutoPkg a GitHub token
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          printf '%s' "$GH_TOKEN" > ~/.autopkg_gh_token
+
+      - name: Run recipes
+        env:
+          RECIPES_JSON: ${{ needs.linux-check.outputs.macos_recipes }}
+        run: .github/scripts/run_recipes.sh -k "CACHE_DIR=$RUNNER_TEMP/cache" -k "MUNKI_REPO=$RUNNER_TEMP/munki_repo"

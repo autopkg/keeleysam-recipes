@@ -2,9 +2,9 @@
 """
 Decide which recipes the test workflow runs. There are two modes, and each writes its results to $GITHUB_OUTPUT (or prints them when run locally).
 
-plan: pick the recipes to test. linux_recipes is the download recipes to check with `autopkg run --check` on Linux, which catches URLs and feeds that have stopped working. macos_candidates is the download, pkg and munki recipes to run in full on macOS, which also covers code signature verification, packaging and munki imports. Every candidate's download recipe is in linux_recipes, even if only a child recipe changed.
+plan: pick the recipes to test and group them by recipe folder. Each folder becomes one entry in folder_matrix, and the workflow runs one pipeline per folder in parallel: first its download recipes are checked with `autopkg run --check` on Linux (linux_recipes), which catches URLs and feeds that have stopped working, then its download, pkg and munki recipes run in full on macOS (macos_candidates), which also covers code signature verification, packaging and munki imports. Every candidate's download recipe is in the folder's linux_recipes, even if only a child recipe changed.
 
-macos: given the Linux results (LINUX_RESULTS, a file of "passed<TAB>path" or "failed<TAB>path" lines), build the macOS matrix from the candidates whose own download recipe and download ancestors passed on Linux, so recipes with a broken download don't take up a macOS runner. Each matrix entry is one recipe folder, so every runner tests one app's recipes in order and the folders run in parallel.
+macos: run at the end of a folder's Linux job. Given the Linux results (LINUX_RESULTS, a file of "passed<TAB>path" or "failed<TAB>path" lines), build the macOS matrix from the candidates whose own download recipe and download ancestors passed, so recipes with a broken download don't take up a macOS runner.
 
 Deprecated recipes are skipped because they are expected to fail, and install recipes are skipped because they would install software on the runner.
 
@@ -26,6 +26,7 @@ CI_FILES = {
     ".github/scripts/plan_recipe_tests.py",
     ".github/scripts/run_recipes.sh",
     ".github/workflows/test-recipes.yml",
+    ".github/workflows/test-folder.yml",
 }
 KIND_ORDER = {"download": 0, "pkg": 1, "munki": 2}
 
@@ -99,17 +100,6 @@ def select(recipes, event, changed, requested):
     return seeds | {i for i in everything if seeds & set(ancestors(i, recipes))}
 
 
-def matrix(entries):
-    by_folder = defaultdict(list)
-    for path in entries:
-        by_folder[path.split("/")[0]].append(path)
-    include = []
-    for folder in sorted(by_folder):
-        paths = sorted(by_folder[folder], key=lambda p: (KIND_ORDER.get(kind(p), 9), p))
-        include.append({"folder": folder, "recipes": paths})
-    return {"include": include}
-
-
 def write_outputs(outputs, summary):
     print(summary, file=sys.stderr)
     out_path = os.environ.get("GITHUB_OUTPUT")
@@ -152,13 +142,29 @@ def plan(recipes):
         }
     )
 
+    # One pipeline per recipe folder: its Linux check, then its macOS run.
+    folders = defaultdict(lambda: {"linux": [], "macos": []})
+    for path in linux:
+        folders[path.split("/")[0]]["linux"].append(path)
+    for path in macos:
+        folders[path.split("/")[0]]["macos"].append(path)
+    include = [
+        {
+            "folder": folder,
+            "linux_recipes": folders[folder]["linux"],
+            "macos_candidates": sorted(
+                folders[folder]["macos"], key=lambda p: (KIND_ORDER.get(kind(p), 9), p)
+            ),
+        }
+        for folder in sorted(folders)
+    ]
+
     write_outputs(
         {
-            "linux_recipes": json.dumps(linux),
-            "macos_candidates": json.dumps(macos),
-            "has_linux": json.dumps(bool(linux)),
+            "folder_matrix": json.dumps({"include": include}),
+            "has_folders": json.dumps(bool(include)),
         },
-        f"Selected {len(linux)} download recipes for the Linux check and {len(macos)} recipes for macOS ({event}).",
+        f"Selected {len(linux)} download recipes for the Linux check and {len(macos)} recipes for macOS, in {len(include)} folders ({event}).",
     )
 
 
@@ -190,7 +196,7 @@ def plan_macos(recipes):
         )
     write_outputs(
         {
-            "macos_matrix": json.dumps(matrix(macos)),
+            "macos_recipes": json.dumps(macos),
             "has_macos": json.dumps(bool(macos)),
         },
         summary,

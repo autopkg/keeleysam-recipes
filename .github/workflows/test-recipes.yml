@@ -1,7 +1,7 @@
 name: Test recipes
 
 # Pull requests and pushes test only the recipes they touch; the weekly run and a manual run with no recipes given test everything.
-# .github/scripts/plan_recipe_tests.py picks the recipes. Their download recipes are checked on Linux first, and only recipes whose download passed get a macOS run, one matrix job per recipe folder so folders run in parallel.
+# .github/scripts/plan_recipe_tests.py picks the recipes and groups them by folder. Each folder gets its own pipeline (test-folder.yml), and the folders run in parallel: a Linux job checks the folder's downloads, and as soon as it finishes, a macOS job runs the recipes whose download passed.
 on:
   pull_request:
     paths:
@@ -36,9 +36,13 @@ jobs:
     name: Plan
     runs-on: ubuntu-latest
     outputs:
-      linux_recipes: ${{ steps.plan.outputs.linux_recipes }}
-      macos_candidates: ${{ steps.plan.outputs.macos_candidates }}
-      has_linux: ${{ steps.plan.outputs.has_linux }}
+      folder_matrix: ${{ steps.plan.outputs.folder_matrix }}
+      has_folders: ${{ steps.plan.outputs.has_folders }}
+      autopkg_tag: ${{ steps.versions.outputs.autopkg_tag }}
+      autopkg_pkg_url: ${{ steps.versions.outputs.autopkg_pkg_url }}
+      autopkg_pkg_sha256: ${{ steps.versions.outputs.autopkg_pkg_sha256 }}
+      munki_pkg_url: ${{ steps.versions.outputs.munki_pkg_url }}
+      munki_pkg_sha256: ${{ steps.versions.outputs.munki_pkg_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,126 +80,38 @@ jobs:
           REQUESTED_RECIPES: ${{ inputs.recipes }}
         run: python3 .github/scripts/plan_recipe_tests.py plan
 
-  linux-check:
-    name: Linux check
+      # Resolve the latest AutoPkg and Munki releases once, so every job in the run tests against the same versions.
+      - name: Resolve AutoPkg and Munki versions
+        id: versions
+        if: steps.plan.outputs.has_folders == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pkg_asset='first(.assets[] | select(.name | endswith(".pkg"))) | "\(.browser_download_url) \(.digest | ltrimstr("sha256:"))"'
+          read -r autopkg_url autopkg_sha < <(gh api repos/autopkg/autopkg/releases/latest --jq "$pkg_asset")
+          read -r munki_url munki_sha < <(gh api repos/munki/munki/releases/latest --jq "$pkg_asset")
+          {
+            echo "autopkg_tag=$(gh api repos/autopkg/autopkg/releases/latest --jq .tag_name)"
+            echo "autopkg_pkg_url=$autopkg_url"
+            echo "autopkg_pkg_sha256=$autopkg_sha"
+            echo "munki_pkg_url=$munki_url"
+            echo "munki_pkg_sha256=$munki_sha"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  folder:
+    name: ${{ matrix.folder }}
     needs: plan
-    if: needs.plan.outputs.has_linux == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    outputs:
-      macos_matrix: ${{ steps.macos.outputs.macos_matrix }}
-      has_macos: ${{ steps.macos.outputs.has_macos }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
-      - name: Install AutoPkg from source
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag=$(gh api repos/autopkg/autopkg/releases/latest --jq .tag_name)
-          echo "Installing AutoPkg $tag"
-          mkdir -p "$RUNNER_TEMP/autopkg"
-          curl -fsSL "https://github.com/autopkg/autopkg/archive/refs/tags/$tag.tar.gz" | tar xz -C "$RUNNER_TEMP/autopkg" --strip-components 1
-          # AutoPkg's requirements.txt ends with "--no-binary :all:", which makes lxml build from source and fail without the libxml2 headers, so use wheels.
-          grep -v '^--no-binary' "$RUNNER_TEMP/autopkg/requirements.txt" > "$RUNNER_TEMP/requirements.txt"
-          python -m pip install --quiet -r "$RUNNER_TEMP/requirements.txt"
-          echo "AUTOPKG=python $RUNNER_TEMP/autopkg/Code/autopkg" >> "$GITHUB_ENV"
-          python "$RUNNER_TEMP/autopkg/Code/autopkg" version
-
-      - name: Give AutoPkg a GitHub token
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          umask 077
-          printf '%s' "$GH_TOKEN" > ~/.autopkg_gh_token
-
-      # The checks are quick (a few seconds each), so they all run in this one job; only the macOS runs are split across runners.
-      - name: Check download recipes
-        id: check
-        continue-on-error: true
-        env:
-          RECIPES_JSON: ${{ needs.plan.outputs.linux_recipes }}
-          RESULTS_FILE: ${{ runner.temp }}/linux-results.tsv
-        run: .github/scripts/run_recipes.sh --check -k "CACHE_DIR=$RUNNER_TEMP/cache"
-
-      - name: Plan macOS runs for recipes whose download passed
-        id: macos
-        env:
-          MACOS_CANDIDATES: ${{ needs.plan.outputs.macos_candidates }}
-          LINUX_RESULTS: ${{ runner.temp }}/linux-results.tsv
-        run: python3 .github/scripts/plan_recipe_tests.py macos
-
-      - name: Fail if any download check failed
-        if: steps.check.outcome != 'success'
-        run: |
-          echo "::error::At least one download recipe failed its Linux check; see the Check download recipes step."
-          exit 1
-
-  macos-run:
-    name: macOS run (${{ matrix.folder }})
-    needs: linux-check
-    # Run even though linux-check fails when one download breaks; the matrix already leaves out the recipes that depend on it.
-    if: ${{ !cancelled() && needs.linux-check.outputs.has_macos == 'true' }}
-    runs-on: macos-latest
-    timeout-minutes: 45
+    if: needs.plan.outputs.has_folders == 'true'
     strategy:
       fail-fast: false
-      # macOS runners are shared across the whole autopkg organization, so leave some for other repos.
-      max-parallel: 4
-      matrix: ${{ fromJSON(needs.linux-check.outputs.macos_matrix) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install AutoPkg
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          read -r url digest < <(gh api repos/autopkg/autopkg/releases/latest --jq 'first(.assets[] | select(.name | endswith(".pkg"))) | "\(.browser_download_url) \(.digest | ltrimstr("sha256:"))"')
-          curl -fsSL -o "$RUNNER_TEMP/autopkg.pkg" "$url"
-          echo "$digest  $RUNNER_TEMP/autopkg.pkg" | shasum -a 256 -c
-          sudo installer -pkg "$RUNNER_TEMP/autopkg.pkg" -target /
-          echo "AUTOPKG=/usr/local/bin/autopkg" >> "$GITHUB_ENV"
-          /usr/local/bin/autopkg version
-
-      - name: Install the Munki tools
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          read -r url digest < <(gh api repos/munki/munki/releases/latest --jq 'first(.assets[] | select(.name | endswith(".pkg"))) | "\(.browser_download_url) \(.digest | ltrimstr("sha256:"))"')
-          curl -fsSL -o "$RUNNER_TEMP/munkitools.pkg" "$url"
-          echo "$digest  $RUNNER_TEMP/munkitools.pkg" | shasum -a 256 -c
-          # Only the command line tools are needed; skip the app and the launchd jobs.
-          cat > "$RUNNER_TEMP/munki-choices.plist" <<'EOF'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <array>
-            <dict><key>choiceIdentifier</key><string>app</string><key>choiceAttribute</key><string>selected</string><key>attributeSetting</key><integer>0</integer></dict>
-            <dict><key>choiceIdentifier</key><string>app_usage</string><key>choiceAttribute</key><string>selected</string><key>attributeSetting</key><integer>0</integer></dict>
-            <dict><key>choiceIdentifier</key><string>launchd</string><key>choiceAttribute</key><string>selected</string><key>attributeSetting</key><integer>0</integer></dict>
-          </array>
-          </plist>
-          EOF
-          sudo installer -pkg "$RUNNER_TEMP/munkitools.pkg" -target / -applyChoiceChangesXML "$RUNNER_TEMP/munki-choices.plist"
-          /usr/local/munki/makepkginfo --version
-          mkdir -p "$RUNNER_TEMP/munki_repo"/{catalogs,icons,pkgs,pkgsinfo}
-
-      - name: Give AutoPkg a GitHub token
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          umask 077
-          printf '%s' "$GH_TOKEN" > ~/.autopkg_gh_token
-
-      - name: Run recipes
-        env:
-          RECIPES_JSON: ${{ toJSON(matrix.recipes) }}
-        run: .github/scripts/run_recipes.sh -k "CACHE_DIR=$RUNNER_TEMP/cache" -k "MUNKI_REPO=$RUNNER_TEMP/munki_repo"
+      matrix: ${{ fromJSON(needs.plan.outputs.folder_matrix) }}
+    uses: ./.github/workflows/test-folder.yml
+    with:
+      folder: ${{ matrix.folder }}
+      linux_recipes: ${{ toJSON(matrix.linux_recipes) }}
+      macos_candidates: ${{ toJSON(matrix.macos_candidates) }}
+      autopkg_tag: ${{ needs.plan.outputs.autopkg_tag }}
+      autopkg_pkg_url: ${{ needs.plan.outputs.autopkg_pkg_url }}
+      autopkg_pkg_sha256: ${{ needs.plan.outputs.autopkg_pkg_sha256 }}
+      munki_pkg_url: ${{ needs.plan.outputs.munki_pkg_url }}
+      munki_pkg_sha256: ${{ needs.plan.outputs.munki_pkg_sha256 }}
