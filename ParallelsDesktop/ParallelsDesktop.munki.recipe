@@ -43,8 +43,6 @@ To stay on one major version instead, set NAME to ParallelsDesktop followed by t
 			<dict>
 				<key>additional_pkginfo</key>
 				<dict>
-					<key>description</key>
-					<string>%description%</string>
 					<key>postinstall_script</key>
 					<string>#!/bin/bash
 chflags nohidden "/Applications/%PATH%"
