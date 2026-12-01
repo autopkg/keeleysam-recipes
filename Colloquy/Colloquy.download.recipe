@@ -23,7 +23,7 @@
 				<key>asset_regex</key>
 				<string>Colloquy.+\.zip</string>
 				<key>include_prereleases</key>
-				<false/>
+				<true/>
 			</dict>
 			<key>Processor</key>
 			<string>GitHubReleasesInfoProvider</string>
