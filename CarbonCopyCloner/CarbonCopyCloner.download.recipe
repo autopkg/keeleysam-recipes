@@ -5,9 +5,11 @@
     <key>Description</key>
     <string>Downloads the current release version of Carbon Copy Cloner.
 
-The VERSION key can be overridden with (at the time of writing), three values:
- - latest (which is the v6 latest)
- - latestbeta (latest v6 beta)
+The VERSION key can be overridden with (at the time of writing) these values:
+ - latest (the latest release, currently v7)
+ - latestbeta (the latest beta)
+ - ccc7 (the latest release of v7)
+ - ccc6 (the last release of v6)
  - ccc5 (the last release of v5)
 </string>
     <key>Identifier</key>
@@ -31,7 +33,7 @@ The VERSION key can be overridden with (at the time of writing), three values:
                 <key>filename</key>
                 <string>%NAME%.zip</string>
                 <key>url</key>
-                <string>https://bombich.scdn1.secure.raxcdn.com/software/download_ccc.php?v=%VERSION%</string>
+                <string>https://bombich.com/software/download_ccc.php?v=%VERSION%</string>
             </dict>
         </dict>
         <dict>
