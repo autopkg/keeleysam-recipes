@@ -27,9 +27,9 @@ Note the architecture values are not the same as the FileZilla stable recipe.
 			<key>Arguments</key>
 			<dict>
 				<key>re_pattern</key>
-				<string>href="(/nightlies/[\d-]+/%ARCH%-apple-darwin[\d\.]+/FileZilla\d+\.app\.tar\.bz2)"</string>
+				<string>href="(%ARCH%-apple-darwin[\d\.]+/)"</string>
 				<key>url</key>
-				<string>https://filezilla-project.org/nightly.php</string>
+				<string>https://filezilla-project.org/nightlies/latest/</string>
 			</dict>
 			<key>Processor</key>
 			<string>URLTextSearcher</string>
@@ -38,7 +38,7 @@ Note the architecture values are not the same as the FileZilla stable recipe.
 			<key>Arguments</key>
 			<dict>
 				<key>url</key>
-				<string>https://filezilla-project.org/%match%</string>
+				<string>https://filezilla-project.org/nightlies/latest/%match%FileZilla3.app.tar.bz2</string>
 				<key>filename</key>
 				<string>%NAME%.tar.bz2</string>
 			</dict>
