@@ -120,39 +120,28 @@ jobs:
         with:
           persist-credentials: false
 
-      # The AutoPkg and Munki installer packages are cached by their sha256, so each release is only downloaded from GitHub once. The checksum is verified whether or not the package came from the cache.
-      - name: Restore the installer packages from the cache
-        id: pkg-cache
+      # Installing AutoPkg and the Munki tools is the slowest part of setup, so the installed files are cached, keyed on both packages' sha256 and the runner image. On a cache hit the files are restored and the AutoPkg daemons reloaded, which is all the AutoPkg postinstall script does; the Munki packages have no scripts.
+      - name: Restore installed AutoPkg and Munki from the cache
+        id: installed-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/ci-pkgs
-          key: installer-pkgs-${{ inputs.autopkg_pkg_sha256 }}-${{ inputs.munki_pkg_sha256 }}
+          path: ~/ci-installed
+          key: installed-${{ matrix.runner }}-${{ runner.arch }}-autopkg-${{ inputs.autopkg_pkg_sha256 }}-munki-${{ inputs.munki_pkg_sha256 }}
 
-      - name: Download the installer packages
-        if: steps.pkg-cache.outputs.cache-hit != 'true'
+      - name: Install AutoPkg and the Munki tools
+        if: steps.installed-cache.outputs.cache-hit != 'true'
         env:
           AUTOPKG_URL: ${{ inputs.autopkg_pkg_url }}
+          AUTOPKG_SHA256: ${{ inputs.autopkg_pkg_sha256 }}
           MUNKI_URL: ${{ inputs.munki_pkg_url }}
+          MUNKI_SHA256: ${{ inputs.munki_pkg_sha256 }}
         run: |
-          mkdir -p ~/ci-pkgs
-          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o ~/ci-pkgs/autopkg.pkg "$AUTOPKG_URL"
-          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o ~/ci-pkgs/munkitools.pkg "$MUNKI_URL"
-
-      - name: Install AutoPkg
-        env:
-          SHA256: ${{ inputs.autopkg_pkg_sha256 }}
-        run: |
-          echo "$SHA256  $HOME/ci-pkgs/autopkg.pkg" | shasum -a 256 -c
-          sudo installer -pkg "$HOME/ci-pkgs/autopkg.pkg" -target /
-          echo "AUTOPKG=/usr/local/bin/autopkg" >> "$GITHUB_ENV"
-          /usr/local/bin/autopkg version
-
-      - name: Install the Munki tools
-        env:
-          SHA256: ${{ inputs.munki_pkg_sha256 }}
-        run: |
-          echo "$SHA256  $HOME/ci-pkgs/munkitools.pkg" | shasum -a 256 -c
-          # Only the command line tools are needed; skip the app and the launchd jobs.
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/autopkg.pkg" "$AUTOPKG_URL"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/munkitools.pkg" "$MUNKI_URL"
+          echo "$AUTOPKG_SHA256  $RUNNER_TEMP/autopkg.pkg" | shasum -a 256 -c
+          echo "$MUNKI_SHA256  $RUNNER_TEMP/munkitools.pkg" | shasum -a 256 -c
+          sudo installer -pkg "$RUNNER_TEMP/autopkg.pkg" -target /
+          # Only the Munki command line tools are needed; skip the app and the launchd jobs.
           cat > "$RUNNER_TEMP/munki-choices.plist" <<'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -164,8 +153,38 @@ jobs:
           </array>
           </plist>
           EOF
-          sudo installer -pkg "$HOME/ci-pkgs/munkitools.pkg" -target / -applyChoiceChangesXML "$RUNNER_TEMP/munki-choices.plist"
+          sudo installer -pkg "$RUNNER_TEMP/munkitools.pkg" -target / -applyChoiceChangesXML "$RUNNER_TEMP/munki-choices.plist"
+          # Archive what the two installers wrote, from their receipts, for the cache. Only files and symlinks, plus folders inside AutoPkg's and Munki's own directories, so restoring the archive never changes the permissions of system folders like /Library or /usr/local.
+          for receipt in $(pkgutil --pkgs | grep -E '^(com\.github\.autopkg\.|com\.googlecode\.munki\.)'); do
+            pkgutil --files "$receipt"
+          done | sed 's|^|/|' | while IFS= read -r path; do
+            if [ -L "$path" ] || [ -f "$path" ]; then
+              echo "${path#/}"
+            elif [ -d "$path" ]; then
+              case "$path" in
+                /Library/AutoPkg/*|/usr/local/autopkg/*|/usr/local/munki/*|"/Library/Managed Installs"/*) echo "${path#/}" ;;
+              esac
+            fi
+          done | sort -u > "$RUNNER_TEMP/installed-files.txt"
+          mkdir -p ~/ci-installed
+          sudo tar -cpf ~/ci-installed/installed.tar -C / --no-recursion -T "$RUNNER_TEMP/installed-files.txt"
+          sudo chown "$(id -u)" ~/ci-installed/installed.tar
+          echo "Archived $(wc -l < "$RUNNER_TEMP/installed-files.txt") installed paths ($(du -h ~/ci-installed/installed.tar | cut -f1))"
+
+      - name: Restore AutoPkg and the Munki tools from the cache
+        if: steps.installed-cache.outputs.cache-hit == 'true'
+        run: |
+          sudo tar -xpf ~/ci-installed/installed.tar -C /
+          for daemon in autopkgserver autopkginstalld; do
+            sudo launchctl load "/Library/LaunchDaemons/com.github.autopkg.$daemon.plist"
+          done
+
+      - name: Set up AutoPkg and Munki
+        run: |
+          echo "AUTOPKG=/usr/local/bin/autopkg" >> "$GITHUB_ENV"
+          /usr/local/bin/autopkg version
           /usr/local/munki/makepkginfo --version
+          sudo launchctl list | grep -i autopkg
           mkdir -p "$RUNNER_TEMP/munki_repo"/{catalogs,icons,pkgs,pkgsinfo}
 
       - name: Give AutoPkg a GitHub token
