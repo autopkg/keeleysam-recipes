@@ -3,11 +3,16 @@
 <plist version="1.0">
 <dict>
 	<key>Description</key>
-	<string>Downloads the current installation package for the specified version of Parallels Desktop.  Specify the version via the NAME variable.</string>
+	<string>Downloads the current installation package for the specified version of Parallels Desktop.
+
+Specify the version via the NAME variable: ParallelsDesktop followed by a major version (for example ParallelsDesktop26), or plain ParallelsDesktop (the default) for the latest major version.</string>
 	<key>Identifier</key>
 	<string>com.github.keeleysam.recipes.ParallelsDesktop.download</string>
 	<key>Input</key>
-	<dict/>
+	<dict>
+		<key>NAME</key>
+		<string>ParallelsDesktop</string>
+	</dict>
 	<key>MinimumVersion</key>
 	<string>0.2.1</string>
 	<key>Process</key>
@@ -33,6 +38,20 @@
 		<dict>
 			<key>Processor</key>
 			<string>EndOfCheckPhase</string>
+		</dict>
+		<dict>
+			<key>Arguments</key>
+			<dict>
+				<key>input_path</key>
+				<string>%pathname%/Parallels Desktop.app</string>
+				<!-- Parallels ships the app hidden via a FinderInfo xattr, which strict verification rejects -->
+				<key>strict_verification</key>
+				<false/>
+				<key>requirement</key>
+				<string>identifier "com.parallels.desktop.console" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "4C6364ACXT"</string>
+			</dict>
+			<key>Processor</key>
+			<string>CodeSignatureVerifier</string>
 		</dict>
 	</array>
 </dict>
