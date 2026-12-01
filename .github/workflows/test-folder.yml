@@ -66,7 +66,8 @@ jobs:
           TAG: ${{ inputs.autopkg_tag }}
         run: |
           mkdir -p ~/autopkg/src
-          curl -fsSL "https://github.com/autopkg/autopkg/archive/refs/tags/$TAG.tar.gz" | tar xz -C ~/autopkg/src --strip-components 1
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/autopkg-src.tar.gz" "https://github.com/autopkg/autopkg/archive/refs/tags/$TAG.tar.gz"
+          tar xzf "$RUNNER_TEMP/autopkg-src.tar.gz" -C ~/autopkg/src --strip-components 1
           python -m venv ~/autopkg/venv
           # AutoPkg's requirements.txt ends with "--no-binary :all:", which makes lxml build from source and fail without the libxml2 headers, so use wheels.
           grep -v '^--no-binary' ~/autopkg/src/requirements.txt > "$RUNNER_TEMP/requirements.txt"
@@ -119,24 +120,38 @@ jobs:
         with:
           persist-credentials: false
 
+      # The AutoPkg and Munki installer packages are cached by their sha256, so each release is only downloaded from GitHub once. The checksum is verified whether or not the package came from the cache.
+      - name: Restore the installer packages from the cache
+        id: pkg-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ci-pkgs
+          key: installer-pkgs-${{ inputs.autopkg_pkg_sha256 }}-${{ inputs.munki_pkg_sha256 }}
+
+      - name: Download the installer packages
+        if: steps.pkg-cache.outputs.cache-hit != 'true'
+        env:
+          AUTOPKG_URL: ${{ inputs.autopkg_pkg_url }}
+          MUNKI_URL: ${{ inputs.munki_pkg_url }}
+        run: |
+          mkdir -p ~/ci-pkgs
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o ~/ci-pkgs/autopkg.pkg "$AUTOPKG_URL"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o ~/ci-pkgs/munkitools.pkg "$MUNKI_URL"
+
       - name: Install AutoPkg
         env:
-          URL: ${{ inputs.autopkg_pkg_url }}
           SHA256: ${{ inputs.autopkg_pkg_sha256 }}
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/autopkg.pkg" "$URL"
-          echo "$SHA256  $RUNNER_TEMP/autopkg.pkg" | shasum -a 256 -c
-          sudo installer -pkg "$RUNNER_TEMP/autopkg.pkg" -target /
+          echo "$SHA256  $HOME/ci-pkgs/autopkg.pkg" | shasum -a 256 -c
+          sudo installer -pkg "$HOME/ci-pkgs/autopkg.pkg" -target /
           echo "AUTOPKG=/usr/local/bin/autopkg" >> "$GITHUB_ENV"
           /usr/local/bin/autopkg version
 
       - name: Install the Munki tools
         env:
-          URL: ${{ inputs.munki_pkg_url }}
           SHA256: ${{ inputs.munki_pkg_sha256 }}
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/munkitools.pkg" "$URL"
-          echo "$SHA256  $RUNNER_TEMP/munkitools.pkg" | shasum -a 256 -c
+          echo "$SHA256  $HOME/ci-pkgs/munkitools.pkg" | shasum -a 256 -c
           # Only the command line tools are needed; skip the app and the launchd jobs.
           cat > "$RUNNER_TEMP/munki-choices.plist" <<'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
@@ -149,7 +164,7 @@ jobs:
           </array>
           </plist>
           EOF
-          sudo installer -pkg "$RUNNER_TEMP/munkitools.pkg" -target / -applyChoiceChangesXML "$RUNNER_TEMP/munki-choices.plist"
+          sudo installer -pkg "$HOME/ci-pkgs/munkitools.pkg" -target / -applyChoiceChangesXML "$RUNNER_TEMP/munki-choices.plist"
           /usr/local/munki/makepkginfo --version
           mkdir -p "$RUNNER_TEMP/munki_repo"/{catalogs,icons,pkgs,pkgsinfo}
 
