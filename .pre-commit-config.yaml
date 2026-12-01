@@ -1,0 +1,31 @@
+repos:
+  - repo: https://github.com/homebysix/pre-commit-macadmin
+    rev: v1.25.1
+    hooks:
+      # Identifiers in this repo have used several prefixes over the years; they are listed here rather than renamed, because renaming would break existing overrides.
+      - id: check-autopkg-recipes
+        args:
+          - "--recipe-prefix"
+          - "com.github.keeleysam.recipes."
+          - "com.github.keeleysam.autopkg."
+          - "com.github.keeleysam-recipes."
+          - "com.keeleysam.recipes."
+          - "--strict"
+          - "--"
+      - id: forbid-autopkg-overrides
+      - id: forbid-autopkg-trust-info
+  - repo: https://github.com/psf/black-pre-commit-mirror
+    rev: 26.10.1
+    hooks:
+      - id: black
+  - repo: https://github.com/PyCQA/isort
+    rev: 9.0.2
+    hooks:
+      - id: isort
+        args: ["--profile=black"]
+  - repo: https://github.com/pycqa/flake8
+    rev: 7.5.0
+    hooks:
+      - id: flake8
+        # Black handles code line length; comments are deliberately not wrapped.
+        args: ["--extend-ignore=E501"]
