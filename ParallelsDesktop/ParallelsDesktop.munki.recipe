@@ -22,6 +22,8 @@ To stay on one major version instead, set NAME to ParallelsDesktop followed by t
 			<array>
 				<string>testing</string>
 			</array>
+			<key>description</key>
+			<string>Parallels Desktop runs Windows, Linux and macOS virtual machines on a Mac.</string>
 			<key>display_name</key>
 			<string>Parallels Desktop</string>
 			<key>name</key>

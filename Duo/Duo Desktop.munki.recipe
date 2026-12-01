@@ -18,6 +18,8 @@
 			</array>
 			<key>developer</key>
 			<string>Duo Security, Inc.</string>
+			<key>description</key>
+			<string>Duo Desktop checks the security health of this Mac when signing in with Duo.</string>
 			<key>display_name</key>
 			<string>Duo Desktop</string>
 			<key>name</key>
