@@ -1,0 +1,184 @@
+name: Test recipes
+
+# Pull requests and pushes test only the recipes they touch; the weekly run and a manual run with no recipes given test everything.
+# .github/scripts/plan_recipe_tests.py picks the recipes and splits them into one matrix job per recipe folder, so folders run in parallel.
+on:
+  pull_request:
+    paths:
+      - "**.recipe"
+      - "**.py"
+      - ".github/**"
+  push:
+    branches:
+      - master
+    paths:
+      - "**.recipe"
+      - "**.py"
+      - ".github/**"
+  schedule:
+    - cron: "23 9 * * 1"
+  workflow_dispatch:
+    inputs:
+      recipes:
+        description: "Recipe paths or folder names, comma separated (leave empty to test everything)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      linux_matrix: ${{ steps.plan.outputs.linux_matrix }}
+      macos_matrix: ${{ steps.plan.outputs.macos_matrix }}
+      has_linux: ${{ steps.plan.outputs.has_linux }}
+      has_macos: ${{ steps.plan.outputs.has_macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: List changed files
+        id: changed
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          case "$EVENT" in
+            pull_request) base="$PR_BASE" ;;
+            push) base="$PUSH_BEFORE" ;;
+            *) base="" ;;
+          esac
+          {
+            echo "files<<CHANGED_FILES_EOF"
+            if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+              git diff --name-only "$base" HEAD
+            elif [ -n "$base" ]; then
+              # The base commit is unknown (a new branch, or a force push), so treat the CI files as changed and test everything.
+              echo ".github/workflows/test-recipes.yml"
+            fi
+            echo "CHANGED_FILES_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Plan recipe tests
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          CHANGED_FILES: ${{ steps.changed.outputs.files }}
+          REQUESTED_RECIPES: ${{ inputs.recipes }}
+        run: python3 .github/scripts/plan_recipe_tests.py
+
+  linux-check:
+    name: Linux check (${{ matrix.folder }})
+    needs: plan
+    if: needs.plan.outputs.has_linux == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.linux_matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install AutoPkg from source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api repos/autopkg/autopkg/releases/latest --jq .tag_name)
+          echo "Installing AutoPkg $tag"
+          mkdir -p "$RUNNER_TEMP/autopkg"
+          curl -fsSL "https://github.com/autopkg/autopkg/archive/refs/tags/$tag.tar.gz" | tar xz -C "$RUNNER_TEMP/autopkg" --strip-components 1
+          # AutoPkg's requirements.txt ends with "--no-binary :all:", which makes lxml build from source and fail without the libxml2 headers, so use wheels.
+          grep -v '^--no-binary' "$RUNNER_TEMP/autopkg/requirements.txt" > "$RUNNER_TEMP/requirements.txt"
+          python -m pip install --quiet -r "$RUNNER_TEMP/requirements.txt"
+          echo "AUTOPKG=python $RUNNER_TEMP/autopkg/Code/autopkg" >> "$GITHUB_ENV"
+          python "$RUNNER_TEMP/autopkg/Code/autopkg" version
+
+      - name: Give AutoPkg a GitHub token
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          printf '%s' "$GH_TOKEN" > ~/.autopkg_gh_token
+
+      - name: Check recipes
+        env:
+          RECIPES_JSON: ${{ toJSON(matrix.recipes) }}
+        run: .github/scripts/run_recipes.sh --check -k "CACHE_DIR=$RUNNER_TEMP/cache"
+
+  macos-run:
+    name: macOS run (${{ matrix.folder }})
+    needs: plan
+    if: needs.plan.outputs.has_macos == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      # macOS runners are shared across the whole autopkg organization, so leave some for other repos.
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.plan.outputs.macos_matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install AutoPkg
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r url digest < <(gh api repos/autopkg/autopkg/releases/latest --jq 'first(.assets[] | select(.name | endswith(".pkg"))) | "\(.browser_download_url) \(.digest | ltrimstr("sha256:"))"')
+          curl -fsSL -o "$RUNNER_TEMP/autopkg.pkg" "$url"
+          echo "$digest  $RUNNER_TEMP/autopkg.pkg" | shasum -a 256 -c
+          sudo installer -pkg "$RUNNER_TEMP/autopkg.pkg" -target /
+          echo "AUTOPKG=/usr/local/bin/autopkg" >> "$GITHUB_ENV"
+          /usr/local/bin/autopkg version
+
+      - name: Install the Munki tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r url digest < <(gh api repos/munki/munki/releases/latest --jq 'first(.assets[] | select(.name | endswith(".pkg"))) | "\(.browser_download_url) \(.digest | ltrimstr("sha256:"))"')
+          curl -fsSL -o "$RUNNER_TEMP/munkitools.pkg" "$url"
+          echo "$digest  $RUNNER_TEMP/munkitools.pkg" | shasum -a 256 -c
+          # Only the command line tools are needed; skip the app and the launchd jobs.
+          cat > "$RUNNER_TEMP/munki-choices.plist" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <array>
+            <dict><key>choiceIdentifier</key><string>app</string><key>choiceAttribute</key><string>selected</string><key>attributeSetting</key><integer>0</integer></dict>
+            <dict><key>choiceIdentifier</key><string>app_usage</string><key>choiceAttribute</key><string>selected</string><key>attributeSetting</key><integer>0</integer></dict>
+            <dict><key>choiceIdentifier</key><string>launchd</string><key>choiceAttribute</key><string>selected</string><key>attributeSetting</key><integer>0</integer></dict>
+          </array>
+          </plist>
+          EOF
+          sudo installer -pkg "$RUNNER_TEMP/munkitools.pkg" -target / -applyChoiceChangesXML "$RUNNER_TEMP/munki-choices.plist"
+          /usr/local/munki/makepkginfo --version
+          mkdir -p "$RUNNER_TEMP/munki_repo"/{catalogs,icons,pkgs,pkgsinfo}
+
+      - name: Give AutoPkg a GitHub token
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          printf '%s' "$GH_TOKEN" > ~/.autopkg_gh_token
+
+      - name: Run recipes
+        env:
+          RECIPES_JSON: ${{ toJSON(matrix.recipes) }}
+        run: .github/scripts/run_recipes.sh -k "CACHE_DIR=$RUNNER_TEMP/cache" -k "MUNKI_REPO=$RUNNER_TEMP/munki_repo"
